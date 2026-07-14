@@ -1,0 +1,94 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: toggle-targeting
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: targeting-service-secret
+  namespace: toggle-targeting
+type: Opaque
+data:
+  DATABASE_URL: cG9zdGdyZXM6Ly90YXJnZXRpbmc6dGFyZ2V0aW5nMjAyNkB0YXJnZXRpbmctZGIuYzlvbTBlZWMyYWs0LnVzLWVhc3QtMi5yZHMuYW1hem9uYXdzLmNvbTo1NDMyL3Bvc3RncmVz
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: targeting-service-config
+  namespace: toggle-targeting
+data:
+  PORT: "8003"
+  AUTH_SERVICE_URL: http://auth-service.toggle-auth.svc.cluster.local:8001
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: targeting-service
+  namespace: toggle-targeting
+  labels:
+    app: targeting-service
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: targeting-service
+  template:
+    metadata:
+      labels:
+        app: targeting-service
+    spec:
+      containers:
+        - name: targeting-service
+          image: 370442296150.dkr.ecr.us-east-2.amazonaws.com/targeting-service:v1
+          imagePullPolicy: Always
+          ports:
+            - containerPort: 8003
+          resources:
+            requests:
+              cpu: 150m
+              memory: 160Mi
+            limits:
+              cpu: 300m
+              memory: 320Mi
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 8003
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 8003
+            initialDelaySeconds: 20
+            periodSeconds: 20
+          env:
+            - name: PORT
+              valueFrom:
+                configMapKeyRef:
+                  name: targeting-service-config
+                  key: PORT
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: targeting-service-secret
+                  key: DATABASE_URL
+            - name: AUTH_SERVICE_URL
+              valueFrom:
+                configMapKeyRef:
+                  name: targeting-service-config
+                  key: AUTH_SERVICE_URL
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: targeting-service
+  namespace: toggle-targeting
+spec:
+  type: ClusterIP
+  selector:
+    app: targeting-service
+  ports:
+    - port: 8003
+      targetPort: 8003

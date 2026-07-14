@@ -1,0 +1,183 @@
+services:
+
+## Database services
+# auth_db: PostgreSQL database for authentication service
+  auth_db:
+    image: postgres
+    environment:
+      POSTGRES_DB: 
+      POSTGRES_USER: 
+      POSTGRES_PASSWORD: 
+    volumes:
+      - pgdata:/var/lib/postgresql
+      - ./db/init.sql:/docker-entrypoint-initdb.d/init.sql  
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U auth_user -d auth_db"]
+      interval: 30s
+      timeout: 30s
+      retries: 5
+      start_period: 1m
+    networks:
+      - toggleMasterNetwork
+
+# flags_db: PostgreSQL database for flags service
+  flags_db:
+    image: postgres
+    environment:
+      POSTGRES_DB: flags_db
+      POSTGRES_USER: flags
+      POSTGRES_PASSWORD: flags2026
+    volumes:
+      - flagspgdata:/var/lib/postgresql
+      - ./db/init.sql:/docker-entrypoint-initdb.d/init.sql  
+    ports:
+      - "5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U flags -d flags_db"]
+      interval: 30s
+      timeout: 30s
+      retries: 5
+      start_period: 1m
+    networks:
+      - toggleMasterNetwork 
+
+# targeting_db: PostgreSQL database for targeting service  
+  targeting_db:
+    image: postgres
+    environment:
+      POSTGRES_DB: targeting_db
+      POSTGRES_USER: targeting
+      POSTGRES_PASSWORD: targeting2026
+    volumes:
+      - targetingpgdata:/var/lib/postgresql
+      - ./db/init.sql:/docker-entrypoint-initdb.d/init.sql  
+    ports:
+      - "5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U targeting -d targeting_db"]
+      interval: 30s
+      timeout: 30s
+      retries: 5
+      start_period: 1m
+    networks:
+      - toggleMasterNetwork
+
+# Redis service for evaluation caching service
+  redis:
+    image: redis:7-alpine
+    container_name: redis_cache
+    restart: always
+    ports:
+      - "6379:6379"
+    command: ["sh", "-c", "redis-server --appendonly yes"]
+    volumes:
+      - redis_data:/data
+    networks:
+      - toggleMasterNetwork
+
+# DynamoDB Local service for analytics service
+  dynamodb-local:
+    image: amazon/dynamodb-local
+    container_name: dynamodb-local
+    ports:
+      - "8000:8000"
+    command: "-jar DynamoDBLocal.jar -sharedDb"
+    volumes:
+      - dynamodb-data:/data
+      - ./init:/docker-entrypoint-initdb.d
+    networks:
+      - toggleMasterNetwork
+  
+## Microservices
+#auth-service: Authentication service for user management
+  auth-service:
+    image: auth-service-auth-service:latest
+    depends_on:
+      auth_db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://auth_user:auth_password@auth_db:5432/auth_db
+      PORT: 8001
+      MASTER_KEY: admin-secreto-123
+    ports:
+      - "8001:8001"
+    networks:
+      - toggleMasterNetwork
+
+#targeting-service: Targeting service for feature flag targeting
+  targeting_service:
+    image: targeting-service-targeting_service:latest
+    depends_on:
+      targeting_db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: "postgres://targeting:targeting2026@targeting_db:5432/targeting_db"
+      AUTH_SERVICE_URL: "http://auth-service:8001"
+    ports:
+      - "8003:8003"
+    networks:
+      - toggleMasterNetwork
+
+#flag_service: Feature flag service for managing feature flags
+  flag_service:
+    image: flag-service-flag_service:latest
+    depends_on:
+      flags_db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: "postgres://flags:flags2026@flags_db:5432/flags_db"
+      AUTH_SERVICE_URL: "http://auth-service:8001"
+    ports:
+      - "8002:8002"
+    networks:
+      - toggleMasterNetwork
+
+#evaluation_service: Evaluation service for evaluating feature flags
+  evaluation-service:
+    image: evaluation-service-toggle-master-97-team-evaluation-service:latest
+    container_name: evaluation_service
+    #restart: always
+    environment:
+      PORT: 8004
+      REDIS_URL: "redis://redis:6379"
+      FLAG_SERVICE_URL: "http://flag_service:8002"
+      TARGETING_SERVICE_URL: "http://targeting_service:8003"
+      SERVICE_API_KEY: "tm_key_5dc5cba84b4c830b0b0a4dfb425734ff5bef2676b80df83152be26bbeeec6d25"
+      AWS_SQS_URL: ""
+      AWS_REGION: "us-east-2"
+    ports:
+      - "8004:8004"
+    depends_on:
+      redis:
+        condition: service_started
+    networks:
+      - toggleMasterNetwork
+
+#Analytics service for processing analytics events
+  analytics-service-toggle:
+    image: analytics-service-toggle-master-97-team-analytics-service-toggle:latest
+    container_name: analytics-service-toggle
+    ports:
+      - "8005:8005"
+    environment:
+      AWS_ACCESS_KEY_ID: ""
+      AWS_SECRET_ACCESS_KEY: ""
+      AWS_REGION: "us-east-2"
+      AWS_SQS_URL: ""
+      AWS_DYNAMODB_TABLE: "ToggleMasterAnalytics"
+    depends_on:
+      dynamodb-local:
+        condition: service_started
+    networks:
+      - toggleMasterNetwork
+
+networks:
+  toggleMasterNetwork:
+volumes:
+  pgdata:
+  flagspgdata:
+  targetingpgdata:
+  redis_data:
+  dynamodb-data:
